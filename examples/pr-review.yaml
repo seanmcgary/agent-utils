@@ -115,10 +115,14 @@ prompt: |
   RESOLVE THE PULL REQUEST YOURSELF. This loop does not tend, so the pull
   request template fields are unset for this dispatch and you must not use them:
   .PR.HeadRef renders empty and .PR.Number renders as 0, which is a valid-looking
-  issue number and will silently address the wrong thing. Read the
-  "## Pipeline State" block in the issue's plan comment and take its `pr` field,
-  then confirm it with `gh pr view <n> --json number,headRefName,baseRefName,state`.
+  issue number and will silently address the wrong thing. Read the issue's
+  `Pipeline State` artifact with
+  `gh issue artifact list {{.Issue.Number}} --json number,name,body` and take its
+  `pr` field, then confirm it with `gh pr view <n> --json number,headRefName,baseRefName,state`.
   The pull request must be OPEN and must close this issue.
+  If the issue has no `Pipeline State` artifact but a comment carries a
+  "## Pipeline State" block, migrate it first as the feature-pipeline rules
+  describe.
   If Pipeline State's `pr` field is `n/a`, empty or missing, do not search for
   the pull request. Ask GitHub which pull requests close this issue:
   `gh issue view {{.Issue.Number}} --json closedByPullRequestsReferences`.
@@ -221,7 +225,7 @@ prompt: |
        ID. It must be a CONVERSATION comment, not a review comment: the next loop
        fetches it from /issues/comments/<id>, which does not resolve a review
        comment, so a `gh pr review` posting 404s there and strands the round.
-    3. Write that ID into the "## Pipeline State" block's `findings comment`
+    3. Write that ID into the `Pipeline State` artifact's `findings comment`
        field. If you split the artifact into parts, write the MANIFEST's ID --
        never a part's. The next loop reads the manifest to learn the parts, so a
        part ID there loses every group the manifest would have named. The next loop fetches exactly that one comment by ID and never

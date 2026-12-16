@@ -91,7 +91,7 @@ retry:
 prompt: |
   Run the build-feature skill for GitHub issue #{{.Issue.Number}}, repo {{.Repo}},
   in ISSUE MODE. The issue carries {{.Labels.Trigger}}, which is the human's
-  approval of a plan already posted in the issue comments. Follow build-feature
+  approval of the plan in the issue's `Plan` artifact. Follow build-feature
   EXACTLY, with these overrides.
 
   YOU OWN THE LABELS. As your first action, remove {{.Labels.Trigger}} and add
@@ -121,8 +121,13 @@ prompt: |
   A FRESH WORKTREE HAS NO node_modules. Run `pnpm install` before any Node gate.
 
   HEADLESS. Never ask the human through the CLI and never block on a reply. All
-  human interaction is issue comments plus label transitions. Read the issue body
-  and comments, including the posted plan, as your specification.
+  human interaction is issue comments plus label transitions. Read the issue
+  body, the comments and the artifacts, including the `Plan` artifact, as your
+  specification. `gh issue view` does not show artifacts; also run
+  `gh issue artifact list {{.Issue.Number}} --json number,name,type,body`.
+  If the issue has no `Pipeline State` artifact but a comment carries a
+  "## Pipeline State" block, migrate it first as the feature-pipeline rules
+  describe.
 
   IMPLEMENT, DON'T DEFER. The issue and the plan describe the outcome, not a
   boundary. You and every subagent you dispatch are trusted to leave the code
@@ -177,17 +182,17 @@ prompt: |
        {{- else if .FallbackContact}} Request review from {{.FallbackContact}}:
        `gh pr edit <n> --add-reviewer {{.FallbackContact}}`.
        {{- end}}
-       IMMEDIATELY after, edit the "## Pipeline State" block in the issue's
-       plan comment: set `pr` to `#<n>` and `stage` to `5 (pr feedback loop)`.
+       IMMEDIATELY after, edit the issue's `Pipeline State` artifact: set `pr`
+       to `#<n>` and `stage` to `5 (pr feedback loop)`.
        Do this before anything else. The review loop finds the pull request
        ONLY through this field, so a pull request that is not written here does
        not exist for the next loop.
     2. Finish the rest of build-feature -- including the pull request feedback
-       loop. Keep the "## Pipeline State" block current at every phase
+       loop. Keep the `Pipeline State` artifact current at every phase
        transition.
     3. Push everything: `git push -u origin <branch>`. Nothing you have not
        pushed exists.
-    4. Re-read the plan comment from GitHub and confirm that its Pipeline State
+    4. Re-read the `Pipeline State` artifact from GitHub and confirm that its
        `pr` field names the OPEN pull request you opened. If it does not, fix
        it now. Then remove {{.Labels.InFlight}}.
     5. Add {{.Labels.Terminal}}. THIS IS YOUR LAST ACTION. Nothing follows it --
@@ -209,7 +214,7 @@ resume_prompt: |
   Read the comments added since your last message. They answer the blocker you
   parked on, or they ask for more work on a pull request you already opened.
 
-  Resume from your "## Pipeline State" block. Re-check out your branch and rebase
+  Resume from the `Pipeline State` artifact. Re-check out your branch and rebase
   it onto the default branch before you continue. All other rules from your
   original instructions still apply, including push discipline, the numbered
   completion order, that {{.Labels.Terminal}} is your strictly last action, and

@@ -276,7 +276,7 @@ That is why the prompt bodies are copied verbatim rather than summarised.
 applying its review label and the human applied its terminal. Now planning ends by applying its own
 terminal — `status:ready-for-plan-review`, meaning "planning is finished" — and you apply
 `status:ready-for-execution`, which is execution's trigger and which the prompt forbids the agent
-from ever applying. You do exactly what you did before: read the plan comment, apply
+from ever applying. You do exactly what you did before: read the `Plan` artifact, apply
 `status:ready-for-execution`. Only the label the agent leaves behind has changed name.
 
 `status:plan-ready-for-review` is retired by this. Leave the label in the repository; it costs
