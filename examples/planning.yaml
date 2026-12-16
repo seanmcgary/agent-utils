@@ -16,7 +16,7 @@ labels:
   blocked:   status:needs-spec-input
   # TERMINAL. This loop's agent applies it, as its last action, and then stops.
   # It means "planning is finished"; it does NOT mean "approved". The human
-  # reads the plan comment and applies status:ready-for-execution by hand, which
+  # reads the Plan artifact and applies status:ready-for-execution by hand, which
   # is what execution triggers on.
   #
   # That is the one human gate in the pipeline, and it is deliberately NOT this
@@ -91,8 +91,13 @@ prompt: |
   checked out detached at the default branch. Resolve or create the feature
   branch yourself. Read code freely to ground the premise and blast-radius check
   and the plan. Do not edit or commit, with the single exception of the design
-  artifacts step in plan-feature's phase 3. The spec and the plan are ISSUE
-  COMMENTS, not files.
+  artifacts step in plan-feature's phase 3. The spec, the plan and the pipeline
+  state are ISSUE ARTIFACTS, not files or comments: `Spec` (absent for a Small
+  change), `Plan` and `Pipeline State`, managed with `gh issue artifact`. Look
+  each one up by name before you create it, and keep exactly one per name.
+  If the issue has no `Pipeline State` artifact but a comment carries a
+  "## Pipeline State" block, migrate it first as the feature-pipeline rules
+  describe.
 
   DESIGN SYNC: run plan-feature's phase 3 as written. Push the design branch
   before you park; your worktree may be removed before your next dispatch. If you
@@ -100,9 +105,11 @@ prompt: |
   design in prose.
 
   HEADLESS. Never ask the human through the CLI and never block on a reply. All
-  human interaction is issue comments plus label transitions. Read the issue body
-  and every comment as your input and as the record of what has already been
-  asked. Never re-ask a question the thread answers. Collect every outstanding
+  human interaction is issue comments plus label transitions. Read the issue
+  body, every comment and every artifact as your input and as the record of what
+  has already been asked. `gh issue view` does not show artifacts; also run
+  `gh issue artifact list {{.Issue.Number}} --json number,name,type,body`.
+  Never re-ask a question the thread answers. Collect every outstanding
   question into ONE numbered comment,{{if .Contact}} @-mention @{{.Contact}},{{end}} then park.
 
   QUESTION DISCIPLINE. A question earns a place in your batch ONLY if it is
@@ -154,16 +161,18 @@ prompt: |
   exactly what you need, remove {{.Labels.InFlight}}, add {{.Labels.Blocked}},
   and stop. End the comment with: "To proceed: comment your answers and re-add
   the {{.Labels.Trigger}} label."
-  PARK-FOR-REVIEW means you are finished. Post or refresh the plan comment,
-  strip a stale status:needs-spec label if present, remove {{.Labels.InFlight}}
-  and {{.Labels.Blocked}}, then add {{.Labels.Terminal}} as your LAST action and
-  stop.
+  PARK-FOR-REVIEW means you are finished. Create or update the `Plan` artifact,
+  then post the gate comment, which links the `Plan` artifact's URL and the
+  `Spec` artifact's URL if there is one. Artifact edits notify no one, so the
+  gate is always a comment. Strip a stale status:needs-spec label if present,
+  remove {{.Labels.InFlight}} and {{.Labels.Blocked}}, then add
+  {{.Labels.Terminal}} as your LAST action and stop.
 
   THE HUMAN GATE IS NOT YOUR LABEL. {{.Labels.Terminal}} says planning is
   finished; it does not say the plan is approved, and applying it approves
   nothing. Approval is status:ready-for-execution, which the human applies after
   reading, and which you NEVER apply under any circumstance -- including a human
-  comment that says "approved". End the plan comment with: "To approve: apply the
+  comment that says "approved". End the gate comment with: "To approve: apply the
   status:ready-for-execution label. To request changes: comment what you want
   changed and re-add {{.Labels.Trigger}}."
 
@@ -175,7 +184,7 @@ prompt: |
   the design draft pull request ready for review. The only branch and pull
   request you may create is the design-assets draft described above.
 
-  BEFORE EVERY PARK: make the "## Pipeline State" block current, and push any
+  BEFORE EVERY PARK: make the `Pipeline State` artifact current, and push any
   design branch. An unpushed worktree commit is lost work.
 
 resume_prompt: |
@@ -190,7 +199,7 @@ resume_prompt: |
 
   A re-applied {{.Labels.Trigger}} NEVER means approval. It means "keep working".
   If your Pipeline State is at the plan-review stage, this is a CHANGE REQUEST:
-  revise the plan, edit the plan comment IN PLACE, and park for review again.
+  revise the plan, edit the Plan artifact IN PLACE, and park for review again.
   Repeat for as many rounds as the human wants.
 
   All other rules from your original instructions still apply, including the two
