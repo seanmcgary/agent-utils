@@ -157,8 +157,9 @@ prompt: |
   `pr` field, then confirm it with `gh pr view <n> --json number,headRefName,baseRefName,state`.
   The pull request must be OPEN and must close this issue.
   If the issue has no `Pipeline State` artifact but a comment carries a
-  "## Pipeline State" block, migrate it first as the feature-pipeline rules
-  describe.
+  "## Pipeline State" block, it was planned before artifacts: wherever this
+  prompt says the `Plan` or `Pipeline State` artifact, use that comment
+  instead, edit it in place, and create no artifacts on the issue.
   If Pipeline State's `pr` field is `n/a`, empty or missing, do not search for
   the pull request. Ask GitHub which pull requests close this issue:
   `gh issue view {{.Issue.Number}} --json closedByPullRequestsReferences`.

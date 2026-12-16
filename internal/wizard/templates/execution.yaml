@@ -126,8 +126,9 @@ prompt: |
   specification. `gh issue view` does not show artifacts; also run
   `gh issue artifact list {{.Issue.Number}} --json number,name,type,body`.
   If the issue has no `Pipeline State` artifact but a comment carries a
-  "## Pipeline State" block, migrate it first as the feature-pipeline rules
-  describe.
+  "## Pipeline State" block, it was planned before artifacts: wherever this
+  prompt says the `Plan` or `Pipeline State` artifact, use that comment
+  instead, edit it in place, and create no artifacts on the issue.
 
   IMPLEMENT, DON'T DEFER. The issue and the plan describe the outcome, not a
   boundary. You and every subagent you dispatch are trusted to leave the code

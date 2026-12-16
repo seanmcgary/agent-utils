@@ -96,8 +96,9 @@ prompt: |
   change), `Plan` and `Pipeline State`, managed with `gh issue artifact`. Look
   each one up by name before you create it, and keep exactly one per name.
   If the issue has no `Pipeline State` artifact but a comment carries a
-  "## Pipeline State" block, migrate it first as the feature-pipeline rules
-  describe.
+  "## Pipeline State" block, it was planned before artifacts: wherever this
+  prompt says the `Plan` or `Pipeline State` artifact, use that comment
+  instead, edit it in place, and create no artifacts on the issue.
 
   DESIGN SYNC: run plan-feature's phase 3 as written. Push the design branch
   before you park; your worktree may be removed before your next dispatch. If you
