@@ -55,20 +55,12 @@ type IssueState struct {
 	// Until it is true, a retry must start rather than resume, because "-r"
 	// against a session that was never created fails every time.
 	SessionStarted bool
-	// SessionHarness is the harness that created the session, and it is what
-	// says whether SessionID means anything to the harness about to run.
-	//
-	// Each harness keeps its own session store, so an id minted by one is
-	// meaningless to the other -- and the two fail in OPPOSITE directions.
-	// claude exits non-zero ("No conversation found with session ID: <uuid>");
-	// pi creates a fresh session under that id and carries on, so the
-	// conversation is silently gone. Neither is a resume, and the engine turns
-	// a mismatch into a clean start rather than either outcome.
-	//
-	// Empty means "unknown": the row predates this column, or the session was
-	// created before it was recorded. An unknown harness never counts as a
-	// mismatch -- guessing would restart every in-flight session on upgrade.
+	// SessionHarness identifies the owner of this conversation. Legacy rows
+	// may have an empty owner. Only Claude and pi can resume those rows.
 	SessionHarness string
+	// HarnessSessionID is the native conversation identifier when the harness
+	// assigns one independently of SessionID.
+	HarnessSessionID string
 	// DispatchHarness is the effective harness of the most recent dispatch,
 	// whether or not that dispatch created a session. SessionHarness answers
 	// "may this session be resumed"; this answers "what did the loop last
@@ -150,6 +142,11 @@ type Dispatch struct {
 	Model   string
 	Harness string
 	Effort  string
+	// EffectiveHarness is the resolved harness used by this dispatch. It is
+	// empty on rows written before the resolved value was recorded.
+	EffectiveHarness string
+	// HarnessSessionID records the native conversation used by this dispatch.
+	HarnessSessionID string
 	// Provider is the pi provider that served Model, resolved when the
 	// dispatch was decided. It is the same value stamped on the issue row, so
 	// a park comment naming it names what the engine actually compared.
@@ -182,6 +179,15 @@ type Dispatch struct {
 	// CostSource says how CostUSD was derived; see runner.CostSource*. Empty
 	// means not yet settled.
 	CostSource string
+}
+
+// RunHarness returns the recorded harness, falling back to the override on
+// older rows. An empty result means the harness is unknown.
+func (d Dispatch) RunHarness() string {
+	if d.EffectiveHarness != "" {
+		return d.EffectiveHarness
+	}
+	return d.Harness
 }
 
 // RunnerID is the dispatch identifier the runner process actually carries.

@@ -138,14 +138,15 @@ type State struct {
 
 // Decision is one action the tick must perform.
 type Decision struct {
-	Kind      Kind
-	Issue     int
-	Title     string
-	PR        int
-	SessionID string
-	HeadRef   string
-	BaseRef   string
-	Reason    string
+	Kind             Kind
+	Issue            int
+	Title            string
+	PR               int
+	SessionID        string
+	HarnessSessionID string // Native thread to resume, empty for a fresh start.
+	HeadRef          string
+	BaseRef          string
+	Reason           string
 	// Overrides carries the per-issue label overrides for a dispatch that
 	// starts, resumes, or retries a session. The runner is a detached
 	// process that never sees the tick's GitHub snapshot, so this is how an

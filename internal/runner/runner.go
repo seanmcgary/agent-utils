@@ -117,7 +117,7 @@ func Spawn(selfPath string, dispatchID int64, projectID, configPath, runnerLog s
 	return pid, nil
 }
 
-// Supervise runs claude for one dispatch, writes the stream to logPath, and
+// Supervise runs the agent for one dispatch, writes the stream to logPath, and
 // records the outcome. It always records an outcome, so no dispatch row is left
 // in the running state.
 func Supervise(
@@ -152,26 +152,47 @@ func Supervise(
 	}
 	defer logFile.Close()
 
-	// Pick the agent binary and the matching argument builder and stream parser
-	// from the harness. The pi integration is a different program with a
-	// different stream shape, so the select is per-harness.
-	// Use the EFFECTIVE harness, not cfg.Agent.Harness directly: a harness:
-	// override on the row must select the pi binary and argument builder, and
-	// must keep claudeEnv (the print-mode background-task environment) out of
-	// a pi child, which reads none of it.
+	// Use the effective harness so per-issue overrides select the binary,
+	// stream parser and environment together.
 	effective := Effective(cfg, inv.Overrides)
-	bin := "claude"
-	build := func(inv Invocation) []string { return BuildArgs(cfg, inv) }
+	var args []string
+	var extraEnv []string
+	var input io.Reader
+	var bin string
 	parse := ParseStream
-	extraEnv := claudeEnv(cfg)
-	if effective.Harness == config.HarnessPi {
+	isCodex := effective.Harness == config.HarnessCodex
+	switch effective.Harness {
+	case config.HarnessPi:
 		bin = "pi"
-		build = func(inv Invocation) []string { return PiBuildArgs(cfg, inv) }
+		args = PiBuildArgs(cfg, inv)
 		parse = ParsePiStream
-		extraEnv = nil
+	case config.HarnessCodex:
+		bin = "codex"
+		args, err = CodexBuildArgs(cfg, inv)
+		if err != nil {
+			return finish(cfg, st, d, store.DispatchResult{
+				Status: store.StatusFailed, ExitCode: -1, CostSource: CostSourceNone,
+				APIError: err.Error(),
+			}, time.Now())
+		}
+		input = strings.NewReader(inv.Prompt)
+		var expectedThread string
+		if inv.Resume {
+			expectedThread = inv.HarnessSessionID
+		}
+		parse = func(r io.Reader) (Result, error) {
+			return parseCodexStream(r, expectedThread, func(threadID string) error {
+				return st.RecordHarnessSession(d.ID, d.SessionID, config.HarnessCodex, threadID)
+			})
+		}
+	default:
+		bin = "claude"
+		args = BuildArgs(cfg, inv)
+		extraEnv = claudeEnv(cfg)
 	}
 
-	cmd := exec.CommandContext(ctx, bin, build(inv)...)
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Stdin = input
 	cmd.Dir = workDir
 	cmd.Env = append(append(agentEnv(), extraEnv...), inv.Env...)
 	// Put the agent in its own process group so a timeout can kill the whole
@@ -179,6 +200,9 @@ func Supervise(
 	// CommandContext kills only the direct child.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
+		if isCodex {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 	}
 	// Do not block forever in Wait when a grandchild still holds the pipe.
@@ -213,12 +237,15 @@ func Supervise(
 	// Last in the chain and last resort in the reporting: whatever the harness
 	// said on its way out, for the failures the two markers above do not name.
 	tail := newTailWriter(inUse)
+	if isCodex {
+		tail = newTailWriter(errFile)
+	}
 	cmd.Stderr = tail
 
 	if err := cmd.Start(); err != nil {
 		return finish(cfg, st, d, store.DispatchResult{
 			Status: store.StatusFailed, ExitCode: -1,
-			APIError: fmt.Sprintf("start claude: %v", err),
+			APIError: fmt.Sprintf("start %s: %v", bin, err),
 		}, time.Now())
 	}
 
@@ -239,11 +266,16 @@ func Supervise(
 	tee := io.TeeReader(stdout, logFile)
 	result, parseErr := parse(tee)
 
-	// ParseStream can return early on a scanner error, for example a stream line
-	// above its buffer cap. Drain whatever is left before Wait: an undrained pipe
-	// blocks the child on write, and Wait would then hang until the agent
-	// timeout with the dispatch row pinned running.
-	_, _ = io.Copy(io.Discard, stdout)
+	if isCodex && parseErr != nil && !errors.Is(parseErr, ErrNoResult) {
+		// The child cannot safely proceed after a bad thread event or a failed
+		// persistence write. Close the pipe and kill its process group now.
+		_ = cmd.Cancel()
+		_ = stdout.Close()
+	} else {
+		// A stream parser can return early on a scanner error. Draining avoids
+		// a deadlock in Wait when the child is still writing to the pipe.
+		_, _ = io.Copy(io.Discard, stdout)
+	}
 
 	waitErr := cmd.Wait()
 
@@ -265,6 +297,21 @@ func Supervise(
 	// real outcome below.
 	if err := st.SetDispatchAgentPID(d.ID, 0); err != nil {
 		slog.Error("clear agent pid", "dispatch", d.ID, "err", err)
+	}
+
+	if isCodex {
+		stderr, contextErr := tail.Last(), ctx.Err()
+		res := codexDispatchResult(result, parseErr, waitErr, contextErr, stderr, time.Since(start))
+		// Only a refusal naming the requested thread proves that the stored
+		// thread is missing. A failed turn can still be resumed.
+		if inv.Resume && result.SessionID == "" && res.ExitCode > 0 && contextErr == nil &&
+			(parseErr == nil || errors.Is(parseErr, ErrNoResult)) &&
+			stderr == codexMissingThreadMessage(inv.HarnessSessionID) {
+			if err := st.InvalidateHarnessSession(d.ID, d.SessionID, inv.HarnessSessionID); err != nil {
+				res.APIError = fmt.Sprintf("%s (could not invalidate codex thread: %v)", res.APIError, err)
+			}
+		}
+		return finish(cfg, st, d, res, time.Now())
 	}
 
 	res := store.DispatchResult{
@@ -351,6 +398,10 @@ func Supervise(
 		res.Status = store.StatusFailed
 	}
 
+	// Claude and pi accept the logical ID at launch, so a successful
+	// turn establishes it even when their output omitted the ID. Codex
+	// records its thread separately before returning from its branch.
+	res.SessionStarted = res.SessionStarted || res.Status == store.StatusSucceeded
 	return finish(cfg, st, d, res, time.Now())
 }
 
@@ -373,7 +424,7 @@ func finish(cfg *config.Config, st *store.Store, d store.Dispatch, res store.Dis
 		return fmt.Errorf("record dispatch %d: %w", d.ID, err)
 	}
 
-	// A tend run holds no issue state: it is idempotent and keeps no session.
+	// A tend run holds no issue state and keeps its thread on its dispatch.
 	if d.Kind != store.KindTend {
 		if res.SessionStarted {
 			// Record this on failure as well as success. A run that created the
@@ -385,7 +436,7 @@ func finish(cfg *config.Config, st *store.Store, d store.Dispatch, res store.Dis
 			// harness was used, and "" already means "unknown" to the engine.
 			// Recording the resolved name is what lets a later dispatch tell a
 			// session it may resume from one another harness minted.
-			harness := Effective(cfg, config.Overrides{Harness: d.Harness}).Harness
+			harness := Effective(cfg, config.Overrides{Harness: d.RunHarness()}).Harness
 			if err := st.MarkSessionStarted(d.Loop, d.Repo, d.Number, harness); err != nil {
 				return fmt.Errorf("mark session started: %w", err)
 			}

@@ -43,6 +43,11 @@ func TestParseOverrides(t *testing.T) {
 			want:   Overrides{Harness: "pi"},
 		},
 		{
+			name:   "Codex harness",
+			labels: []string{"Harness:CODEX", "model:gpt-5.4"},
+			want:   Overrides{Harness: HarnessCodex, Model: "gpt-5.4"},
+		},
+		{
 			name:   "effort enum value is lowered",
 			labels: []string{"effort:HIGH"},
 			want:   Overrides{Effort: "high"},

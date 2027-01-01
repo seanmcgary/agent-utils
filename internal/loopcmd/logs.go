@@ -19,7 +19,7 @@ import (
 
 // LogOptions selects which log to show and how.
 type LogOptions struct {
-	// Session selects the dispatches that used one claude session. A session
+	// Session selects the dispatches that used one agent session. A session
 	// survives resumes, so it identifies an issue's whole conversation.
 	Session string
 	// Issue restricts selection to one issue. Zero means any.
@@ -265,7 +265,11 @@ type streamLine struct {
 }
 
 func (r *renderer) line(raw string) {
-	if r.harness == config.HarnessPi {
+	switch r.harness {
+	case config.HarnessCodex:
+		r.codexLine(raw)
+		return
+	case config.HarnessPi:
 		r.piLine(raw)
 		return
 	}
@@ -399,5 +403,71 @@ func (r *renderer) piLine(raw string) {
 		r.printf("  → %s\n", l.ToolName)
 	case "tool_execution_end":
 		r.printf("  ← %s\n", l.ToolName)
+	}
+}
+
+// codexLine renders the JSONL emitted by codex exec. Command output can be
+// large, so the human-readable view shows a summary and --raw keeps it all.
+func (r *renderer) codexLine(raw string) {
+	var event struct {
+		Type    string `json:"type"`
+		Thread  string `json:"thread_id"`
+		Message string `json:"message"`
+		Error   struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Item struct {
+			Type    string          `json:"type"`
+			Text    string          `json:"text"`
+			Command string          `json:"command"`
+			Status  string          `json:"status"`
+			Output  json.RawMessage `json:"aggregated_output"`
+			Changes []struct {
+				Path string `json:"path"`
+			} `json:"changes"`
+			Tool string `json:"tool"`
+		} `json:"item"`
+	}
+	if raw == "" {
+		return
+	}
+	if err := json.Unmarshal([]byte(raw), &event); err != nil {
+		r.printf("%s\n", raw)
+		return
+	}
+	i := event.Item
+	switch event.Type {
+	case "thread.started":
+		r.printf("── thread %s\n", event.Thread)
+	case "item.started":
+		switch i.Type {
+		case "command_execution":
+			r.printf("  → %s\n", i.Command)
+		case "mcp_tool_call":
+			r.printf("  → %s\n", i.Tool)
+		}
+	case "item.completed":
+		switch i.Type {
+		case "agent_message":
+			r.printf("\n%s\n", i.Text)
+		case "reasoning":
+			if r.opts.Thinking {
+				r.printf("\n[thinking] %s\n", i.Text)
+			}
+		case "command_execution":
+			r.printf("  ← %s %s\n", i.Status, summarise(i.Output, 100))
+		case "mcp_tool_call":
+			r.printf("  ← %s %s\n", i.Tool, i.Status)
+		case "file_change":
+			for _, c := range i.Changes {
+				r.printf("  %s %s\n", i.Status, c.Path)
+			}
+		}
+	case "turn.completed":
+		r.printf("── turn completed\n")
+	case "turn.failed":
+		r.printf("── turn failed: %s\n", event.Error.Message)
+	case "error":
+		r.printf("   error: %s\n", event.Message)
 	}
 }

@@ -1215,3 +1215,45 @@ func TestWaitingLabelSkipsEvenWithTrigger(t *testing.T) {
 		t.Fatalf("decisions = %v, want one start once the waiting label is gone", kinds(p))
 	}
 }
+
+func TestCodexResumeRequiresKnownThread(t *testing.T) {
+	cfg := testConfig()
+	for _, tc := range []struct {
+		owner, native, target string
+		resume                bool
+	}{
+		{"codex", "native", "codex", true},
+		{"codex", "", "codex", false},
+		{"", "", "codex", false},
+		{"claude", "", "codex", false},
+		{"codex", "native", "claude", false},
+		{"codex", "native", "pi", false},
+	} {
+		for _, retry := range []bool{false, true} {
+			snap := Snapshot{Issues: []ghub.Issue{issue(1, cfg.Labels.Trigger, "harness:"+tc.target, "model:changed")}}
+			state := State{Issues: map[int]store.IssueState{1: {
+				Number: 1, SessionID: "logical", SessionStarted: true, SessionHarness: tc.owner,
+				HarnessSessionID: tc.native, NeedsRetry: retry,
+			}}}
+			p := Decide(cfg, snap, state, time.Now())
+			if len(p.Decisions) != 1 {
+				t.Fatalf("%+v retry=%v: %+v", tc, retry, p)
+			}
+			d := p.Decisions[0]
+			want := KindStart
+			if retry {
+				want = KindRetryStart
+			}
+			if tc.resume {
+				want = KindResume
+				if retry {
+					want = KindRetryResume
+				}
+			}
+			if d.Kind != want || tc.resume && (d.SessionID != "logical" || d.HarnessSessionID != "native") ||
+				!tc.resume && (d.SessionID != "" || d.HarnessSessionID != "") {
+				t.Errorf("%+v retry=%v: got %+v, want %v", tc, retry, d, want)
+			}
+		}
+	}
+}

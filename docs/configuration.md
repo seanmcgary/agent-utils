@@ -814,7 +814,7 @@ invalid:
   `-` or a leading `/` is rejected, though either may appear later in the value.
 - Two labels on the same issue carry the same prefix. Two `model:` labels is an error, not a
   choice between them — nothing decides which one wins.
-- `harness:` names anything other than `claude` or `pi`.
+- `harness:` names anything other than `claude`, `pi` or `codex`.
 - `budget:` is neither `none` nor a number greater than zero.
 - `effort:` names anything other than `low`, `medium`, `high`, `xhigh`, or `max`.
 
@@ -822,7 +822,7 @@ A `harness:` label naming the loop's OWN configured harness is a no-op: it is ac
 changes nothing.
 
 A `harness:` label is never refused for a setting the chosen harness does not implement. The
-claude-only settings — `agent.permission_mode`, `agent.max_budget_usd`, `agent.background_tasks`
+settings — `agent.permission_mode`, `agent.max_budget_usd`, `agent.background_tasks`
 — are **ignored** when the effective harness is `pi`, exactly as they are for a loop configured
 `harness: pi` outright: pi has no permission model, no cost-ceiling flag and no background-task
 switch, so the builder emits none of them. See [`agent.harness`](#agentharness--optional).
@@ -876,14 +876,44 @@ program runs; the rest of the `agent` fields map onto that program's flags (see 
 |---|---|
 | `claude` | Runs `claude -p`, Stream stats stream-json. Default. |
 | `pi` | Runs `pi -p --mode json`. |
+| `codex` | Runs `codex exec --json` and resumes by explicit thread ID. |
+
+For Codex, install the CLI on the service account's PATH and run `codex login` as that
+account. The runner filters its environment, so use saved authentication in the default
+Codex home. The CLI contract was tested with version 0.178.0.
+
+```yaml
+agent:
+  harness: codex
+  model: gpt-5.4
+  effort: high
+  permission_mode: bypassPermissions
+  worktree: per_issue
+i_understand_bypass_permissions: true
+```
+
+- Pick a model available to your Codex account. When switching from another harness with
+  `harness:codex`, also set `model:` if the configured model is incompatible.
+  Effort maps to `model_reasoning_effort` and supported values depend on the model.
+- The prompt goes to stdin. Agent-utils stores the native thread ID on `thread.started`,
+  including on turns that later fail. A retry resumes that thread. When the CLI specifically
+  reports that the thread is missing, the next eligible retry starts fresh. Other failures
+  retain the mapping. Switching harnesses starts a new conversation.
+- `{{.SessionID}}` and the session commands keep using the agent-utils ID.
+  `sessions describe` displays the separate Codex thread ID. A tend gets its own thread.
+- Codex ignores `background_tasks` and `max_budget_usd`. Codex dollar costs are unavailable,
+  so recorded totals exclude Codex spend and `budget:` and `max_session_cost_usd` cannot
+  limit it. The timeout and retry cap still apply.
+- See [examples/codex.yaml](../examples/codex.yaml) for a complete loop.
+
 
 Choose `pi` to use a model that `claude` does not offer. For a `pi` harness:
 
 - `agent.model` must be a `provider/id` or a pattern that pi resolves (for example
   `anthropic/claude-sonnet-4-5`, `openrouter/...`), not a claude alias like `opus`.
 - `agent.effort` maps to pi's `--thinking` level. `low`, `medium`, `high`, `xhigh`, `max`
-  are valid for both harnesses.
-- `agent.permission_mode`, `agent.background_tasks` and `agent.max_budget_usd` are claude-only.
+  are accepted for Claude and pi.
+- `agent.permission_mode`, `agent.background_tasks` and `agent.max_budget_usd` are ignored by pi.
   A `pi` config may carry them — a `harness:claude` label can make them take effect for one
   issue — but a `pi` dispatch IGNORES all three: pi has no permission model, no background-task
   switch and no cost-ceiling flag, so none of them is ever emitted. `agent.permission_mode` is
@@ -925,12 +955,15 @@ An `effort:` label on an issue can override this setting for that issue's dispat
 
 ### `agent.permission_mode` — optional
 
-Passed as `--permission-mode`. One of `acceptEdits`, `auto`, `manual`, `dontAsk`, `plan`,
+Claude receives `--permission-mode`. One of `acceptEdits`, `auto`, `manual`, `dontAsk`, `plan`,
 `bypassPermissions`. Omit to use claude's default.
 
-claude-only: a `pi` dispatch — whether from `harness: pi` or a `harness:pi` label — ignores it,
-because pi has no permission model. The value is still validated whatever the harness is, since
-a `harness:claude` label can make it take effect for one issue.
+Codex maps acknowledged `bypassPermissions` to `--dangerously-bypass-approvals-and-sandbox`
+on both starts and resumes. This disables sandboxing and approvals for commands prompted by
+issue text. Use an externally isolated runner. With the mode omitted or any other valid
+Claude mode, Codex runs with `--sandbox workspace-write` and approvals disabled. Commands
+requiring network or Git metadata access may fail. Pi ignores the permission mode.
+The same rules apply when a label changes the effective harness.
 
 **`bypassPermissions` requires `i_understand_bypass_permissions: true`.** It disables every
 permission prompt, and the agent reads issue and comment text written by other people, so an
@@ -982,8 +1015,7 @@ typed for `25` would have run uncapped and said nothing.
 If you do set a cap: it is per **dispatch**, not per issue or per day. An issue that is retried
 three times can spend up to three times this amount.
 
-claude-only: a `pi` dispatch — whether from `harness: pi` or a `harness:pi` label — ignores it,
-because pi exposes no cost-ceiling flag.
+Only Claude supports this cap. Pi and Codex ignore it, including when selected by label.
 
 ```yaml
 max_budget_usd: 0   # no cost ceiling; the recommended value
@@ -1013,7 +1045,7 @@ the issue again, without a second comment. `budget:0` is rejected, because it is
 write `budget:none`. An invalid `budget:` label stops the issue like any other invalid override
 label (see [What an invalid label does](#what-an-invalid-label-does)).
 
-Applies to both harnesses: the loop sums cost from its own records, which pi runs also write.
+Applies to Claude and pi: the loop sums cost from its own records, which pi runs also write.
 
 ```yaml
 max_session_cost_usd: 250
@@ -1355,11 +1387,15 @@ written by third parties, and that mode runs whatever they contain with no gate.
 
 #### `tend.harness` — optional, default `claude`
 
-One of `claude` or `pi`. It defaults exactly as `agent.harness` does.
+One of `claude`, `pi` or `codex`. It defaults exactly as `agent.harness` does.
+
+For `tend.harness: codex`, set a Codex model, `tend.permission_mode: bypassPermissions`
+and `tend.i_understand_bypass_permissions: true` for Git pushes and GitHub updates.
+Each tend runs in a separate thread and leaves the issue session unchanged.
 
 **Setting `tend.harness: pi` means setting `tend.model` to a `provider/id`.** A claude alias like
 `opus` is not something pi can resolve, and nothing rejects the pair at load time (the model is
-free text for both harnesses), so the mismatch surfaces as a failed dispatch:
+free text for all harnesses), so the mismatch surfaces as a failed dispatch:
 
 ```yaml
 tend:
@@ -1748,7 +1784,7 @@ Available to all three prompts.
 |---|---|---|
 | `{{.Repo}}` | string | `owner/name` |
 | `{{.Loop}}` | string | The `name` field |
-| `{{.SessionID}}` | string | This dispatch's claude session id |
+| `{{.SessionID}}` | string | Stable agent-utils session ID across resumes |
 | `{{.Worktree}}` | string | Absolute path the agent runs in |
 | `{{.Issue.Number}}` | int | |
 | `{{.Issue.Title}}` | string | As of dispatch time |
@@ -1810,7 +1846,7 @@ can read is the outcome worth refusing.
 | `tend.label` set when `tend.enabled` | `sets tend.enabled but no tend.label` |
 | `tend.prompt` set when `tend.enabled` | `sets tend.enabled but no tend.prompt` |
 | `tend.model` set when `tend.enabled` | `sets tend.enabled but no tend.model` |
-| `tend.harness` ∈ {`claude`, `pi`} or empty | `tend.harness must be claude or pi` |
+| `tend.harness` ∈ {`claude`, `pi`, `codex`} or empty | `tend.harness must be claude, pi or codex` |
 | `tend.effort` ∈ {`low`,`medium`,`high`,`xhigh`,`max`} or empty | `tend.effort must be …` |
 | `tend.permission_mode` is a claude mode or empty | `tend.permission_mode … is not a valid claude permission mode` |
 | `bypassPermissions` acknowledged | `set tend.i_understand_bypass_permissions: true to confirm` |
@@ -1901,7 +1937,7 @@ Most metrics carry some of these:
 | `repo` | `owner/name` |
 | `loop` | the loop's name, or `tend` for the tend dispatcher |
 | `kind` | `fresh`, `resume` or `tend` |
-| `harness` | `claude` or `pi`, after any `harness:` label |
+| `harness` | `claude`, `pi` or `codex`, after any `harness:` label |
 | `model` | the model the agent ran, after any `model:` label; omitted when none is configured |
 | `effort` | the effort level, after any `effort:` label; omitted when none is set |
 

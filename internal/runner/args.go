@@ -1,4 +1,4 @@
-// Package runner builds and supervises claude invocations.
+// Package runner builds and supervises agent invocations.
 package runner
 
 import (
@@ -11,10 +11,13 @@ import (
 	"github.com/seanmcgary/agent-utils/internal/config"
 )
 
-// Invocation describes one claude run.
+// Invocation describes one agent run.
 type Invocation struct {
 	SessionID string
 	Prompt    string
+	// HarnessSessionID is the thread ID assigned by Codex. SessionID is the
+	// loop's logical session ID.
+	HarnessSessionID string
 	// Resume continues an existing session instead of assigning a new one.
 	Resume bool
 	// Overrides carries the per-issue label overrides read off the dispatch
@@ -71,11 +74,7 @@ type Settings struct {
 // Supervise compares against -- otherwise it fails that comparison silently
 // and launches claude with the pi model and claudeEnv.
 //
-// A harness override is never refused for the settings the other harness
-// lacks. cfg.Agent.PermissionMode, MaxBudgetUSD and BackgroundTasks are
-// claude-only; when the effective harness is pi, PiBuildArgs and claudeEnv
-// never emit them, so the override IGNORES them rather than dropping a
-// guard the harness could have honoured.
+// Each argument builder applies the settings its harness supports.
 func Effective(cfg *config.Config, ov config.Overrides) Settings {
 	s := Settings{
 		Harness: cfg.Agent.Harness,

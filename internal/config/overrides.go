@@ -99,10 +99,12 @@ func ParseOverrides(labels []string) (Overrides, error) {
 				return Overrides{}, err
 			}
 			lowered := strings.ToLower(value)
-			if lowered != HarnessClaude && lowered != HarnessPi {
+			switch lowered {
+			case HarnessClaude, HarnessPi, HarnessCodex:
+			default:
 				return Overrides{}, fmt.Errorf(
-					"invalid harness override %q: must be %q or %q",
-					label, HarnessClaude, HarnessPi)
+					"invalid harness override %q: must be %q, %q or %q",
+					label, HarnessClaude, HarnessPi, HarnessCodex)
 			}
 			if harnessLabel != "" {
 				return Overrides{}, fmt.Errorf(
@@ -187,14 +189,6 @@ func cutPrefixFold(label, prefix string) (matchedPrefix, rest string, ok bool) {
 	}
 	return label[:len(prefix)], label[len(prefix):], true
 }
-
-// A harness: override carries no cross-harness safety rule. claude and pi
-// support different settings, and the ones only claude has --
-// agent.permission_mode, agent.max_budget_usd, agent.background_tasks --
-// are simply not emitted when the effective harness is pi
-// (internal/runner/args.go PiBuildArgs). An override that lands on a
-// harness which does not implement a setting IGNORES that setting; it is
-// never a reason to refuse the override, in either direction.
 
 // validateOverrideValue applies the argument-injection rule: the value is
 // checked against an ALLOWLIST regex, not a denylist, so no enumeration of

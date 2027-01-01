@@ -180,25 +180,28 @@ func Run(p Prompter, d Detected) (*config.Config, error) {
 	harness, err := p.Ask(Question{
 		Key:     "agent.harness",
 		Label:   "Agent harness",
-		Help:    "claude runs claude -p. pi runs pi -p; choose pi for a model claude does not offer.",
+		Help:    "Choose between Claude (claude -p), pi (pi -p), and Codex (codex exec).",
 		Default: config.HarnessClaude,
-		Choices: []string{config.HarnessClaude, config.HarnessPi},
+		Choices: []string{config.HarnessClaude, config.HarnessPi, config.HarnessCodex},
 	})
 	if err != nil {
 		return nil, err
 	}
 	cfg.Agent.Harness = harness
-	pi := harness == config.HarnessPi
-
 	modelHelp := "Passed to claude as the model name."
-	if pi {
+	modelDefault := "opus"
+	switch harness {
+	case config.HarnessPi:
 		modelHelp = "A pi model id pi resolves, like anthropic/claude-sonnet-4-5."
+	case config.HarnessCodex:
+		modelHelp = "Passed to Codex as the model name."
+		modelDefault = "gpt-5.4"
 	}
 
 	// 14. agent.model
 	cfg.Agent.Model, err = p.Ask(Question{
 		Key: "agent.model", Label: "Agent model",
-		Help: modelHelp, Default: "opus",
+		Help: modelHelp, Default: modelDefault,
 	})
 	if err != nil {
 		return nil, err
@@ -214,24 +217,32 @@ func Run(p Prompter, d Detected) (*config.Config, error) {
 		return nil, err
 	}
 
-	// 16. agent.permission_mode, gated by a separate confirmation for
-	// bypassPermissions. A pi harness has none and skips the question.
-	if pi {
-		cfg.Agent.PermissionMode = ""
-	} else {
+	// 16. agent.permission_mode
+	if harness != config.HarnessPi {
+		permission := Question{
+			Key:     "agent.permission_mode",
+			Label:   "Agent permission mode",
+			Help:    "acceptEdits prompts for anything beyond file edits. bypassPermissions disables every prompt and requires a separate confirmation.",
+			Default: "acceptEdits",
+			Choices: []string{"acceptEdits", "auto", "manual", "dontAsk", "plan", "bypassPermissions"},
+		}
+		bypassHelp := "This disables every permission prompt on third-party issue text. An instruction hidden in an issue comment can execute without approval."
+		if harness == config.HarnessCodex {
+			permission.Help = "workspace-write runs Codex in a workspace sandbox. bypassPermissions disables approvals and sandboxing and requires a separate confirmation."
+			permission.Default = "workspace-write"
+			permission.Choices = []string{"workspace-write", "bypassPermissions"}
+			bypassHelp = "This disables approval prompts and sandboxing. An instruction hidden in an issue comment can run commands with your account's access."
+		}
 		for {
-			mode, err := p.Ask(Question{
-				Key:     "agent.permission_mode",
-				Label:   "Agent permission mode",
-				Help:    "acceptEdits prompts for anything beyond file edits. bypassPermissions disables every prompt; choosing it asks a separate confirmation.",
-				Default: "acceptEdits",
-				Choices: []string{"acceptEdits", "auto", "manual", "dontAsk", "plan", "bypassPermissions"},
-			})
+			mode, err := p.Ask(permission)
 			if err != nil {
 				return nil, err
 			}
 			if mode != "bypassPermissions" {
-				cfg.Agent.PermissionMode = mode
+				// Codex selects workspace-write by default.
+				if mode != "workspace-write" {
+					cfg.Agent.PermissionMode = mode
+				}
 				cfg.AcknowledgeBypassPermissions = false
 				break
 			}
@@ -244,7 +255,7 @@ func Run(p Prompter, d Detected) (*config.Config, error) {
 			// declining returns to question 16 rather than aborting the wizard.
 			confirmed, err := p.Confirm(
 				"Confirm bypassPermissions",
-				"This disables every permission prompt on third-party issue text; an instruction hidden in an issue comment executes.",
+				bypassHelp,
 				false,
 			)
 			if err != nil {
@@ -270,10 +281,7 @@ func Run(p Prompter, d Detected) (*config.Config, error) {
 	}
 
 	// 18. agent.max_budget_usd
-	if pi {
-		// pi exposes no cost-ceiling flag; the budget is a no-op.
-		cfg.Agent.MaxBudgetUSD = 0
-	} else {
+	if harness == config.HarnessClaude {
 		budgetAnswer, err := p.Ask(Question{
 			Key: "agent.max_budget_usd", Label: "Agent max budget (USD)",
 			Help: "Dispatch stops if the agent's session cost exceeds this; 0 means no limit, which is the recommended value.", Default: "0",

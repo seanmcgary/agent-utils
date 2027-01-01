@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// Result is the outcome of one claude run.
+// Result is the outcome reported by an agent's event stream.
 type Result struct {
 	SessionID string
 	// CostUSD is what THIS run spent, and CostSource says how it was read.

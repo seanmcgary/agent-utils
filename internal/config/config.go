@@ -157,7 +157,7 @@ type Agent struct {
 	//
 	// A pointer for the tri-state. Absent must mean disabled, and a plain
 	// bool cannot distinguish an absent field from an explicit false.
-	// claude-only: pi has no equivalent.
+	// Applies to Claude dispatches.
 	BackgroundTasks *bool `yaml:"background_tasks"`
 }
 
@@ -216,6 +216,7 @@ const (
 const (
 	HarnessClaude = "claude"
 	HarnessPi     = "pi"
+	HarnessCodex  = "codex"
 )
 
 // DefaultAgentTimeout bounds a dispatch when agent.timeout is omitted.
@@ -385,32 +386,22 @@ func (c *Config) validate() error {
 	}
 
 	switch c.Agent.Harness {
-	case "", HarnessClaude, HarnessPi:
+	case "", HarnessClaude, HarnessPi, HarnessCodex:
 	default:
 		errs = append(errs, fmt.Errorf(
-			"agent.harness must be %q or %q, got %q",
-			HarnessClaude, HarnessPi, c.Agent.Harness))
+			"agent.harness must be %q, %q or %q, got %q",
+			HarnessClaude, HarnessPi, HarnessCodex, c.Agent.Harness))
 	}
 
-	// The claude-only settings -- agent.permission_mode,
-	// agent.background_tasks, agent.max_budget_usd -- are ACCEPTED whatever
-	// the harness is, and IGNORED by the harness that has no equivalent: pi
-	// has no permission model, no background-task switch and no cost
-	// ceiling, so PiBuildArgs and claudeEnv simply never emit them. Refusing
-	// them for harness: pi would also make a config unusable with a
-	// per-issue harness: label, which can flip either harness to the other
-	// for one issue.
-	//
-	// The VALUE is still validated whatever the harness is: a harness:claude
-	// label on a pi loop makes the value take effect, so the enum and the
-	// bypassPermissions acknowledgement must hold for every configuration
-	// carrying the field.
+	// Per-issue labels can change the effective harness, so validate the full
+	// permission mode enum and require acknowledgement for bypassPermissions
+	// regardless of the configured harness. Claude uses the full enum and
+	// Codex uses bypassPermissions to disable approvals and sandboxing.
 	switch c.Agent.PermissionMode {
 	case "", "acceptEdits", "auto", "manual", "dontAsk", "plan":
 	case "bypassPermissions":
-		// bypassPermissions disables every permission prompt. The agent reads
-		// issue and comment text written by third parties, so an injected
-		// instruction executes with no gate. Require the operator to say so.
+		// The agent reads issue and comment text written by third parties.
+		// Require the operator to acknowledge running without permission prompts.
 		if !c.AcknowledgeBypassPermissions {
 			errs = append(errs, errors.New(
 				"agent.permission_mode is \"bypassPermissions\", which disables every "+

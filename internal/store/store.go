@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS issues (
   -- silently creates a new session under that id, losing the conversation
   -- without saying so. Empty means "recorded before this column existed".
   session_harness TEXT NOT NULL DEFAULT '',
+  harness_session_id TEXT NOT NULL DEFAULT '',
   -- dispatch_harness and dispatch_provider record what the loop most recently
   -- ATTEMPTED, which is not the question session_harness answers.
   -- session_harness is the harness that CREATED the session, so it stays empty
@@ -89,6 +90,7 @@ CREATE TABLE IF NOT EXISTS dispatches (
   number        INTEGER NOT NULL,
   kind          TEXT NOT NULL,
   session_id    TEXT NOT NULL DEFAULT '',
+  harness_session_id TEXT NOT NULL DEFAULT '',
   pid           INTEGER NOT NULL DEFAULT 0,
   pid_start_at  TIMESTAMP,
   status        TEXT NOT NULL,
@@ -112,6 +114,7 @@ CREATE TABLE IF NOT EXISTS dispatches (
   model         TEXT NOT NULL DEFAULT '',
   harness       TEXT NOT NULL DEFAULT '',
   effort        TEXT NOT NULL DEFAULT '',
+  effective_harness TEXT NOT NULL DEFAULT '',
   -- provider is the pi provider serving this dispatch's model, resolved when
   -- the dispatch was decided. Unlike the three columns above it is the
   -- EFFECTIVE value rather than an override, because a provider has no label
@@ -488,6 +491,9 @@ var addedColumns = []struct{ table, column, def string }{
 	{"dispatches", "co_author", "TEXT NOT NULL DEFAULT ''"},
 	{"dispatches", "cost_source", "TEXT NOT NULL DEFAULT ''"},
 	{"dispatches", "issue_author", "TEXT NOT NULL DEFAULT ''"},
+	{"issues", "harness_session_id", "TEXT NOT NULL DEFAULT ''"},
+	{"dispatches", "harness_session_id", "TEXT NOT NULL DEFAULT ''"},
+	{"dispatches", "effective_harness", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // backfillSessionHarness fills issues.session_harness for rows whose session was
@@ -547,7 +553,7 @@ func addColumns(tx *sql.Tx) error {
 // columns to carry over. SQLite cannot ALTER a key, so each is rebuilt.
 var rebuilt = []struct{ table, columns string }{
 	{"issues", `loop, repo, number, session_id, worktree_path, retry_count,
-		last_retry_tick, needs_retry, session_started, session_harness, parked,
+		last_retry_tick, needs_retry, session_started, session_harness, harness_session_id, parked,
 		retry_after, stopped, stopped_reason, updated_at`},
 	{"pr_links", `loop, repo, number, pr_number, head_ref, base_ref, behind_by`},
 	{"cooldowns", `loop, until`},
@@ -631,7 +637,7 @@ func hasColumn(q querier, table, column string) (bool, error) {
 func (s *Store) IssueStates(loop, repo string) (map[int]IssueState, error) {
 	rows, err := s.db.Query(`
 		SELECT number, session_id, worktree_path, retry_count, last_retry_tick,
-		       needs_retry, session_started, session_harness,
+		       needs_retry, session_started, session_harness, harness_session_id,
 		       dispatch_harness, dispatch_provider, parked, retry_after,
 		       stopped, stopped_reason, updated_at
 		FROM issues WHERE project_id = ? AND loop = ? AND repo = ?`,
@@ -647,7 +653,7 @@ func (s *Store) IssueStates(loop, repo string) (map[int]IssueState, error) {
 		var retryAfter int64
 		if err := rows.Scan(&st.Number, &st.SessionID, &st.WorktreePath,
 			&st.RetryCount, &st.LastRetryTick, &st.NeedsRetry, &st.SessionStarted,
-			&st.SessionHarness, &st.DispatchHarness, &st.DispatchProvider,
+			&st.SessionHarness, &st.HarnessSessionID, &st.DispatchHarness, &st.DispatchProvider,
 			&st.Parked, &retryAfter, &st.Stopped, &st.StoppedReason,
 			&st.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan issue: %w", err)
@@ -689,11 +695,12 @@ func (s *Store) PutIssueState(st IssueState) error {
 		st.UpdatedAt = time.Now().UTC()
 	}
 	_, err := s.db.Exec(`
-		INSERT INTO issues (project_id, loop, repo, number, session_id, worktree_path,
-		                    retry_count, last_retry_tick, needs_retry,
-		                    session_started, session_harness, parked, retry_after,
-		                    updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO issues (
+			project_id, loop, repo, number, session_id, worktree_path,
+			retry_count, last_retry_tick, needs_retry, session_started,
+			session_harness, harness_session_id, parked, retry_after, updated_at
+		)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(project_id, loop, repo, number) DO UPDATE SET
 		  session_id      = excluded.session_id,
 		  worktree_path   = excluded.worktree_path,
@@ -702,12 +709,13 @@ func (s *Store) PutIssueState(st IssueState) error {
 		  needs_retry     = excluded.needs_retry,
 		  session_started = excluded.session_started,
 		  session_harness = excluded.session_harness,
+		  harness_session_id = excluded.harness_session_id,
 		  parked          = excluded.parked,
 		  retry_after     = excluded.retry_after,
 		  updated_at      = excluded.updated_at`,
 		s.projectID, st.Loop, st.Repo, st.Number, st.SessionID, st.WorktreePath,
 		st.RetryCount, st.LastRetryTick, st.NeedsRetry, st.SessionStarted,
-		st.SessionHarness, st.Parked, retryAfterSeconds(st.RetryAfter),
+		st.SessionHarness, st.HarnessSessionID, st.Parked, retryAfterSeconds(st.RetryAfter),
 		st.UpdatedAt.UTC())
 	if err != nil {
 		return fmt.Errorf("put issue state: %w", err)
@@ -879,7 +887,8 @@ func (s *Store) ClearStopped(loop, repo string, number int, now time.Time) (bool
 
 // BeginDispatch records the issue state a dispatch owns, just before the agent
 // is spawned: the session it will run under, a cleared park and failure flag,
-// and the retry budget this attempt spends.
+// and the retry budget this attempt spends. A changed session ID starts without
+// the previous session's harness or native identifier.
 //
 // It writes named columns rather than a whole IssueState read a moment earlier
 // (PutIssueState) because the tick is NOT the only writer of this row. A
@@ -917,6 +926,9 @@ func (s *Store) BeginDispatch(loop, repo string, number int, sessionID, harness,
 		                    needs_retry, parked, retry_count, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
 		ON CONFLICT(project_id, loop, repo, number) DO UPDATE SET
+		  session_started = CASE WHEN session_id = excluded.session_id THEN session_started ELSE 0 END,
+		  session_harness = CASE WHEN session_id = excluded.session_id THEN session_harness ELSE '' END,
+		  harness_session_id = CASE WHEN session_id = excluded.session_id THEN harness_session_id ELSE '' END,
 		  session_id        = excluded.session_id,
 		  dispatch_harness  = excluded.dispatch_harness,
 		  dispatch_provider = excluded.dispatch_provider,
@@ -972,7 +984,7 @@ func (s *Store) MarkSessionStarted(loop, repo string, number int, harness string
 func (s *Store) MarkSucceeded(loop, repo string, number int) error {
 	_, err := s.db.Exec(`
 		UPDATE issues
-		SET needs_retry = 0, parked = 0, retry_count = 0, session_started = 1,
+		SET needs_retry = 0, parked = 0, retry_count = 0,
 		    retry_after = 0, updated_at = ?
 		WHERE project_id = ? AND loop = ? AND repo = ? AND number = ?`,
 		time.Now().UTC(), s.projectID, loop, repo, number)
@@ -1101,19 +1113,20 @@ func (s *Store) CreateDispatch(d Dispatch) (int64, error) {
 		tend = 1
 	}
 	res, err := s.db.Exec(`
-		INSERT INTO dispatches (project_id, loop, repo, number, kind, session_id,
-		                        status, started_at, log_path, pr_number, title,
-		                        model, harness, effort, provider, review_pending, co_author,
-		                        issue_author)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		INSERT INTO dispatches (
+			project_id, loop, repo, number, kind, session_id, harness_session_id,
+			status, started_at, log_path, pr_number, title, model, harness, effort,
+			effective_harness, provider, review_pending, co_author, issue_author
+		)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		WHERE NOT EXISTS (
 		  SELECT 1 FROM dispatches
 		  WHERE project_id = ? AND repo = ? AND number = ? AND status = ?
 		    AND (CASE WHEN kind = ? THEN 1 ELSE 0 END) <> ?
 		)`,
-		s.projectID, d.Loop, d.Repo, d.Number, d.Kind, d.SessionID,
+		s.projectID, d.Loop, d.Repo, d.Number, d.Kind, d.SessionID, d.HarnessSessionID,
 		StatusRunning, time.Now().UTC(), d.LogPath, d.PRNumber, d.Title,
-		d.Model, d.Harness, d.Effort, d.Provider, d.ReviewPending, d.CoAuthor,
+		d.Model, d.Harness, d.Effort, d.EffectiveHarness, d.Provider, d.ReviewPending, d.CoAuthor,
 		d.IssueAuthor,
 		s.projectID, d.Repo, d.Number, StatusRunning, KindTend, tend)
 	if err != nil {
@@ -1244,20 +1257,20 @@ func (d *DB) SettleCost(id int64, cost float64, source string) error {
 // caller lost the race and must not write any further state for it.
 var ErrDispatchNotRunning = errors.New("dispatch is no longer running")
 
-const dispatchColumns = `id, project_id, loop, repo, number, kind, session_id, pid,
+const dispatchColumns = `id, project_id, loop, repo, number, kind, session_id, harness_session_id, pid,
 	pid_start_at, status, started_at, finished_at, exit_code, cost_usd, duration_ms,
 	api_error, log_path, pr_number, title, legacy_source, legacy_id,
-	agent_pid, model, harness, effort, provider, review_pending, co_author,
+	agent_pid, model, harness, effort, effective_harness, provider, review_pending, co_author,
 	cost_source, issue_author`
 
 func scanDispatch(sc interface{ Scan(...any) error }) (Dispatch, error) {
 	var d Dispatch
 	var pidStart, finished sql.NullTime
 	err := sc.Scan(&d.ID, &d.ProjectID, &d.Loop, &d.Repo, &d.Number, &d.Kind,
-		&d.SessionID, &d.PID, &pidStart, &d.Status, &d.StartedAt, &finished,
+		&d.SessionID, &d.HarnessSessionID, &d.PID, &pidStart, &d.Status, &d.StartedAt, &finished,
 		&d.ExitCode, &d.CostUSD, &d.DurationMS, &d.APIError, &d.LogPath,
 		&d.PRNumber, &d.Title, &d.LegacySource, &d.LegacyID,
-		&d.AgentPID, &d.Model, &d.Harness, &d.Effort, &d.Provider, &d.ReviewPending, &d.CoAuthor,
+		&d.AgentPID, &d.Model, &d.Harness, &d.Effort, &d.EffectiveHarness, &d.Provider, &d.ReviewPending, &d.CoAuthor,
 		&d.CostSource, &d.IssueAuthor)
 	if err != nil {
 		return Dispatch{}, err
@@ -1528,7 +1541,7 @@ func (s *Store) recentDispatches(loop, repo string, issue, limit int, withLogs b
 	return scanDispatches(rows)
 }
 
-// DispatchesBySession returns every dispatch that used a claude session,
+// DispatchesBySession returns every dispatch for a logical session,
 // newest first. A session survives resumes, so this is how one issue's whole
 // conversation is found across several runs.
 //

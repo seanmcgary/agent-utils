@@ -110,24 +110,28 @@ func LoadTend(agentUtilsDir string) (*Config, error) {
 		return nil, err
 	}
 
-	// bypassPermissions is not defaulted to, and the empty case is refused
-	// here rather than in project.Load: an operator mid-edit may legitimately
-	// have a descriptor with tending parked and no mode chosen, and only the
-	// dispatcher actually needs the value. claude's own default denies every
-	// prompt in a detached `-p` run, so an undeclared mode is not "the safe
-	// choice" -- it is a tend that fails at its first `git push` with no
-	// explanation anywhere near the file that caused it.
+	harness := pc.Tend.Harness
+	if harness == "" {
+		harness = HarnessClaude
+	}
+
+	// Codex tending needs network access to push and respond to review threads.
+	// project.Load already requires acknowledgement when bypassPermissions is set.
+	if harness == HarnessCodex && pc.Tend.PermissionMode != "bypassPermissions" {
+		return nil, fmt.Errorf(
+			"%s enables Codex tending; set tend.permission_mode: bypassPermissions and "+
+				"tend.i_understand_bypass_permissions: true to permit pushes and GitHub replies",
+			project.Path(agentUtilsDir))
+	}
+
+	// Require an explicit mode when the dispatcher loads its policy. Claude
+	// denies tool requests that require approval in a detached run by default.
 	if strings.TrimSpace(pc.Tend.PermissionMode) == "" {
 		return nil, fmt.Errorf(
 			"%s enables tending but sets no tend.permission_mode; a tend rebases and "+
 				"force-pushes, and claude denies every prompt in a detached run, so a "+
 				"tend with no mode fails at its first push",
 			project.Path(agentUtilsDir))
-	}
-
-	harness := strings.TrimSpace(pc.Tend.Harness)
-	if harness == "" {
-		harness = HarnessClaude
 	}
 
 	cfg := &Config{

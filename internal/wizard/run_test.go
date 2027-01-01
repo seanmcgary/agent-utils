@@ -185,6 +185,61 @@ func TestRunBypassPermissionsDeclineReasksThenAccepts(t *testing.T) {
 	}
 }
 
+func TestRunCodexPermissionMode(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		modes      []string
+		confirms   []bool
+		permission string
+	}{
+		{name: "default workspace sandbox", modes: []string{""}},
+		{name: "decline bypass", modes: []string{"2", ""}, confirms: []bool{false}},
+		{name: "confirm bypass", modes: []string{"2"}, confirms: []bool{true}, permission: "bypassPermissions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answers := []string{
+				"execution", // prompt template
+				"",          // name
+				"",          // repo
+				"",          // checkout_base_dir
+				"",          // worktree_dir
+				"",          // state_dir
+				"",          // default_branch
+				"",          // labels.trigger
+				"",          // labels.in_flight
+				"",          // labels.blocked
+				"",          // labels.terminal
+				"",          // labels.veto
+				"3",         // agent.harness (Codex)
+				"",          // agent.model
+				"",          // agent.effort
+			}
+			answers = append(answers, tc.modes...)
+			answers = append(answers, "", "", "", "", "", "") // worktree, timeout and retry
+
+			p := &scriptPrompter{t: t, answers: answers, confirms: tc.confirms}
+			cfg, err := Run(p, detected(t))
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			path, err := Write(t.TempDir(), cfg)
+			if err != nil {
+				t.Fatalf("Write: %v", err)
+			}
+			cfg, err = config.Load(path)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.Agent.Harness != config.HarnessCodex || cfg.Agent.Model != "gpt-5.4" {
+				t.Errorf("Agent = %+v, want Codex with gpt-5.4", cfg.Agent)
+			}
+			if cfg.Agent.PermissionMode != tc.permission || cfg.AcknowledgeBypassPermissions != (tc.permission != "") {
+				t.Errorf("permission mode = %q, acknowledgement = %t", cfg.Agent.PermissionMode, cfg.AcknowledgeBypassPermissions)
+			}
+		})
+	}
+}
+
 func TestRunRetryBackoffFewerEntriesThanMaxReasks(t *testing.T) {
 	d := detected(t)
 

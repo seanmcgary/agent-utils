@@ -892,9 +892,11 @@ func dispatch(
 	// It also keeps the property the old ordering was written for: a worktree
 	// failure or a spawn failure is recorded as a FAILED dispatch rather than
 	// vanishing into a log line, because the row already exists by then.
+	harness := engine.EffectiveHarness(cfg, d.Overrides)
 	dispatchID, err := deps.Store.CreateDispatch(store.Dispatch{
 		Loop: cfg.Name, Repo: cfg.Repo, Number: d.Issue, Kind: kind,
-		SessionID: sessionID, LogPath: logPath, PRNumber: d.PR, Title: d.Title,
+		SessionID: sessionID, HarnessSessionID: d.HarnessSessionID, EffectiveHarness: harness,
+		LogPath: logPath, PRNumber: d.PR, Title: d.Title,
 		// A tend carries the issue's Overrides like every other dispatch: a
 		// model: or harness: label on an issue is the operator saying "run THIS
 		// issue's agents like so", and a tend is one of them.
@@ -916,15 +918,6 @@ func dispatch(
 	}
 
 	if kind != store.KindTend {
-		// The stamps are the EFFECTIVE configuration, not the override alone.
-		// dispatches.model and dispatches.harness record only the label and are
-		// empty whenever the loop default was used -- an ambiguity the
-		// retirement rule cannot carry, because "empty" there would mean both
-		// "claude, by default" and "not recorded".
-		harness := runner.Effective(cfg, d.Overrides).Harness
-		if harness == "" {
-			harness = config.HarnessClaude
-		}
 		if err := deps.Store.BeginDispatch(cfg.Name, cfg.Repo, d.Issue, sessionID,
 			harness, d.Provider, isRetry, now); err != nil {
 			return err
@@ -1294,8 +1287,9 @@ func RunAgent(ctx context.Context, cfg *config.Config, deps Deps, dispatchID int
 	// parsed from may since have changed on GitHub.
 	return runner.Supervise(ctx, cfg, deps.Store, d,
 		runner.Invocation{
-			SessionID: d.SessionID, Prompt: prompt, Resume: resume,
-			Overrides: config.Overrides{Model: d.Model, Harness: d.Harness, Effort: d.Effort},
+			SessionID: d.SessionID, HarnessSessionID: d.HarnessSessionID,
+			Prompt: prompt, Resume: resume,
+			Overrides: config.Overrides{Model: d.Model, Harness: d.RunHarness(), Effort: d.Effort},
 			Env:       idEnv,
 		},
 		workDir, d.LogPath)

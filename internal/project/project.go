@@ -160,14 +160,14 @@ type Tend struct {
 	Model   string `yaml:"model"`
 	Effort  string `yaml:"effort"`
 
-	// PermissionMode is claude's permission mode for a tend dispatch.
+	// PermissionMode selects the permission policy for a tend dispatch.
 	//
 	// Declared rather than defaulted, because a tend rebases, force-pushes and
 	// replies on GitHub: it is the most destructive dispatch this program
 	// makes, and the mode it runs under must be a sentence an operator wrote.
-	// It is also the one agent setting with no safe default -- claude's own
-	// default denies every prompt in a detached `-p` run, so a tend left
-	// undeclared would fail at the first `git push` rather than do nothing.
+	// Claude's default denies tool requests that require approval in a
+	// detached run. Codex uses bypassPermissions to allow git and GitHub
+	// commands that require network access.
 	PermissionMode string `yaml:"permission_mode"`
 
 	// AcknowledgeBypassPermissions must be true to select bypassPermissions,
@@ -242,9 +242,9 @@ func Load(agentUtilsDir string) (*Config, error) {
 // path, and the reverse edge would be a cycle.
 func validateTendAgent(t Tend) error {
 	switch t.Harness {
-	case "", "claude", "pi":
+	case "", "claude", "pi", "codex":
 	default:
-		return fmt.Errorf("tend.harness must be claude or pi, got %q", t.Harness)
+		return fmt.Errorf("tend.harness must be claude, pi or codex, got %q", t.Harness)
 	}
 	switch t.Effort {
 	case "", "low", "medium", "high", "xhigh", "max":
