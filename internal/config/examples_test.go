@@ -26,6 +26,7 @@ func TestExampleConfigsLoadAndRender(t *testing.T) {
 		"pr-review.yaml",
 		"exec-pr-review-findings.yaml",
 		"pi.yaml",
+		"codex.yaml",
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg, err := config.Load(filepath.Join("..", "..", "examples", name))
@@ -160,6 +161,27 @@ func TestPiExampleIsPiHarness(t *testing.T) {
 	}
 	if cfg.Agent.PermissionMode != "" {
 		t.Errorf("pi example must omit permission_mode, got %q", cfg.Agent.PermissionMode)
+	}
+}
+
+func TestCodexExampleMatchesExecution(t *testing.T) {
+	examples := filepath.Join("..", "..", "examples")
+	cfg, err := config.Load(filepath.Join(examples, "codex.yaml"))
+	if err != nil {
+		t.Fatalf("Load Codex example: %v", err)
+	}
+	execution, err := config.Load(filepath.Join(examples, "execution.yaml"))
+	if err != nil {
+		t.Fatalf("Load execution example: %v", err)
+	}
+	if cfg.Agent.Harness != config.HarnessCodex || cfg.Agent.Model != "gpt-5.4" {
+		t.Errorf("agent = %+v, want Codex with gpt-5.4", cfg.Agent)
+	}
+	if cfg.Agent.PermissionMode != "bypassPermissions" || !cfg.AcknowledgeBypassPermissions {
+		t.Error("Codex execution example must acknowledge bypassPermissions")
+	}
+	if cfg.Labels.Trigger != execution.Labels.Trigger || cfg.Labels.Terminal != execution.Labels.Terminal {
+		t.Errorf("Codex labels = %+v, want execution's trigger and terminal labels", cfg.Labels)
 	}
 }
 

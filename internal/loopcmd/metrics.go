@@ -104,7 +104,7 @@ func runTags(cfg *config.Config, deps Deps, kind string, ov config.Overrides) []
 // dispatchTags are runTags for a stored dispatch row.
 func dispatchTags(cfg *config.Config, deps Deps, d store.Dispatch) []string {
 	return runTags(cfg, deps, d.Kind,
-		config.Overrides{Model: d.Model, Harness: d.Harness, Effort: d.Effort})
+		config.Overrides{Model: d.Model, Harness: d.RunHarness(), Effort: d.Effort})
 }
 
 // exitClass buckets an exit code. The raw code is not a tag: a signal, a

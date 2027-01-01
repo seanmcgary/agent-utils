@@ -260,13 +260,14 @@ func Decide(cfg *config.Config, snap Snapshot, st State, now time.Time) Plan {
 				continue
 			}
 			decisions = append(decisions, Decision{
-				Kind:      KindResume,
-				Issue:     iss.Number,
-				Title:     iss.Title,
-				SessionID: state.SessionID,
-				Reason:    "trigger label present and a started session exists",
-				Overrides: ov,
-				Provider:  provider,
+				Kind:             KindResume,
+				Issue:            iss.Number,
+				Title:            iss.Title,
+				SessionID:        state.SessionID,
+				HarnessSessionID: state.HarnessSessionID,
+				Reason:           "trigger label present and a started session exists",
+				Overrides:        ov,
+				Provider:         provider,
 			})
 			continue
 		}
@@ -426,11 +427,12 @@ func retryDecision(cfg *config.Config, number int, state store.IssueState,
 	// a comment blaming the platform.
 	if resumable(cfg, state, ov) {
 		return &Decision{
-			Kind:      KindRetryResume,
-			Issue:     number,
-			SessionID: state.SessionID,
-			Reason:    fmt.Sprintf("retry %d/%d, resuming the existing session", state.RetryCount+1, cfg.Retry.Max),
-			Provider:  provider,
+			Kind:             KindRetryResume,
+			Issue:            number,
+			SessionID:        state.SessionID,
+			HarnessSessionID: state.HarnessSessionID,
+			Reason:           fmt.Sprintf("retry %d/%d, resuming the existing session", state.RetryCount+1, cfg.Retry.Max),
+			Provider:         provider,
 		}, true, ""
 	}
 	// A session the running harness cannot see is no better than no session:
@@ -450,47 +452,18 @@ func retryDecision(cfg *config.Config, number int, state store.IssueState,
 	}, true, ""
 }
 
-// resumable reports whether state's session may be handed to a resume by the
-// harness this dispatch will run under.
-//
-// A session id is only meaningful to the harness that minted it: each keeps its
-// own store. Handing one across fails in opposite directions -- claude exits
-// non-zero on an id it has never seen, and pi creates a fresh session under
-// that id and carries on, so the conversation is silently gone. Neither is a
-// resume, so the engine starts clean instead and lets the dispatch mint a new
-// identifier.
-//
-// An UNKNOWN recorded harness (empty) is not a mismatch. Rows written before
-// the column existed all have one, and treating unknown as "different" would
-// restart every in-flight session the moment this version was installed.
-//
-// kind matters here for the same reason it matters to runner.Effective: a
-// loop whose tend.harness differs from its agent.harness must START the
-// tend's session, never resume the issue's. pi does not refuse an identifier
-// it has never seen -- it creates a fresh session under it and carries on --
-// so a resume across harnesses loses the conversation silently, the same
-// failure the doc comment above already describes for two DIFFERENT
-// harnesses generally. A tend inheriting the issue's session while running a
-// cheaper tend.harness is exactly that case, reached through the new
-// configuration layer instead of a harness: label.
-//
-// The unknown-harness carve-out above is NOT closed by kind, and that is a
-// deliberate limit rather than an oversight. A row written before
-// session_harness existed reports "", so a tend running a differing
-// tend.harness still resumes it. Closing it would mean guessing that an
-// unknown harness differs from this one, which restarts every in-flight
-// session on upgrade -- the failure the carve-out exists to prevent, and a
-// worse one than a single mis-resumed tend. MarkSessionStarted records the
-// resolved harness on every session from here on, so the exposure shrinks to
-// rows that predate that column and disappears as they age out.
+// Older Claude and pi rows predate session_harness and already carry the
+// identifier their CLI expects. Codex assigns its own thread ID, so it can
+// only resume a known Codex conversation with a persisted native ID.
 func resumable(cfg *config.Config, state store.IssueState, ov config.Overrides) bool {
 	if state.SessionID == "" || !state.SessionStarted {
 		return false
 	}
-	if state.SessionHarness == "" {
-		return true
+	harness := EffectiveHarness(cfg, ov)
+	if harness == config.HarnessCodex {
+		return state.SessionHarness == harness && state.HarnessSessionID != ""
 	}
-	return state.SessionHarness == EffectiveHarness(cfg, ov)
+	return state.SessionHarness == "" || state.SessionHarness == harness
 }
 
 // configRetired reports whether the issue's accumulated retry failures still

@@ -501,3 +501,22 @@ func openLogsStore(t *testing.T) *store.Store {
 	t.Cleanup(func() { db.Close() })
 	return db.Project(testProject)
 }
+
+func TestCodexRenderer(t *testing.T) {
+	out := render(t, LogOptions{Harness: config.HarnessCodex},
+		`{"type":"thread.started","thread_id":"external"}`,
+		`{"type":"item.started","item":{"type":"command_execution","command":"go test"}}`,
+		`{"type":"item.completed","item":{"type":"command_execution","status":"completed","aggregated_output":"ok"}}`,
+		`{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"main.go"}]}}`,
+		`{"type":"item.completed","item":{"type":"reasoning","text":"hidden"}}`,
+		`{"type":"item.completed","item":{"type":"agent_message","text":"Fixed."}}`,
+		`{"type":"turn.failed","error":{"message":"network failure"}}`)
+	for _, want := range []string{"external", "go test", "completed ok", "main.go", "Fixed.", "network failure"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	if strings.Contains(out, "hidden") {
+		t.Errorf("leaked reasoning: %s", out)
+	}
+}

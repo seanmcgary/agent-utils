@@ -341,12 +341,12 @@ func projectStatusCommand() *cli.Command {
 	}
 }
 
-// projectSessionsCommand groups everything about claude sessions. A session
+// projectSessionsCommand groups everything about agent sessions. A session
 // spans the resumes of one issue, so it is a different unit from a dispatch.
 func projectSessionsCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "sessions",
-		Usage: "inspect the claude sessions this project has created",
+		Usage: "inspect the agent sessions this project has created",
 		Commands: []*cli.Command{
 			{
 				Name:  "list",
@@ -405,7 +405,7 @@ func projectSessionsDescribeCommand() *cli.Command {
 	}
 }
 
-// sessionsCommand reports the claude sessions on this machine.
+// sessionsCommand reports the agent sessions on this machine.
 //
 // It is a separate command from projectSessionsCommand rather than the same one
 // registered twice: the top level is the machine-wide scope, so this one takes a
@@ -416,7 +416,7 @@ func projectSessionsDescribeCommand() *cli.Command {
 func sessionsCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "sessions",
-		Usage: "inspect the claude sessions on this machine",
+		Usage: "inspect the agent sessions on this machine",
 		Commands: []*cli.Command{
 			{
 				Name:  "list",
@@ -757,7 +757,7 @@ func logsCommand() *cli.Command {
 			configFlag(),
 			nameFlag(),
 			&cli.StringFlag{Name: "session",
-				Usage: "show the dispatches that used this claude session id"},
+				Usage: "show the dispatches that used this agent session id"},
 			&cli.IntFlag{Name: "issue", Usage: "show the newest dispatch for this issue"},
 			&cli.IntFlag{Name: "dispatch", Usage: "show this dispatch id exactly"},
 			&cli.BoolFlag{Name: "follow", Aliases: []string{"f"},
@@ -846,7 +846,7 @@ func logsCommand() *cli.Command {
 			// stale answer feeds a pi transcript to the claude renderer and
 			// prints nothing useful about a run that worked. This is the same
 			// resolution `sessions list` and `session describe` already do.
-			opts.Harness = runner.Effective(cfg, config.Overrides{Harness: d.Harness}).Harness
+			opts.Harness = runner.Effective(cfg, config.Overrides{Harness: d.RunHarness()}).Harness
 			logPath := loopcmd.LogPathFor(cfg, d, stream)
 			if c.Bool("path") {
 				fmt.Println(logPath)

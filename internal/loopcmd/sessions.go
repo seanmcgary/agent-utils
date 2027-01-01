@@ -14,7 +14,7 @@ import (
 	"github.com/seanmcgary/agent-utils/internal/store"
 )
 
-// Session is one claude conversation, aggregated over every dispatch that used
+// Session is one agent conversation, aggregated over every dispatch that used
 // it.
 //
 // A session is the unit that survives resumes: an issue keeps one session
@@ -561,7 +561,7 @@ func sessionsFrom(ds []store.Dispatch, loopFilter string) []Session {
 				LastStatus: d.Status,
 				LastKind:   d.Kind,
 				Model:      d.Model,
-				Harness:    d.Harness,
+				Harness:    d.RunHarness(),
 			}
 			if d.Status == store.StatusRunning {
 				if proc.IsAlive(d.PID, d.RunnerID()) {

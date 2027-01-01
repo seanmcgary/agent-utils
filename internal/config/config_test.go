@@ -612,6 +612,30 @@ func TestLoadTendRequiresAPermissionMode(t *testing.T) {
 	}
 }
 
+func TestLoadTendCodexRequiresAcknowledgedBypass(t *testing.T) {
+	tend := tendPolicy()
+	tend.Harness = HarnessCodex
+	tend.Model = "gpt-5.4"
+	if _, err := LoadTend(tendProject(t, tend)); err == nil || !strings.Contains(err.Error(), "tend.permission_mode") {
+		t.Fatalf("LoadTend without bypass = %v, want a permission mode error", err)
+	}
+
+	tend.PermissionMode = "bypassPermissions"
+	if _, err := LoadTend(tendProject(t, tend)); err == nil || !strings.Contains(err.Error(), "i_understand_bypass_permissions") {
+		t.Fatalf("LoadTend without acknowledgement = %v, want an acknowledgement error", err)
+	}
+
+	tend.AcknowledgeBypassPermissions = true
+	cfg, err := LoadTend(tendProject(t, tend))
+	if err != nil {
+		t.Fatalf("LoadTend: %v", err)
+	}
+	if cfg.Agent.Harness != HarnessCodex || cfg.Agent.Model != tend.Model ||
+		cfg.Agent.PermissionMode != tend.PermissionMode || !cfg.AcknowledgeBypassPermissions {
+		t.Errorf("LoadTend returned agent %+v, acknowledgement %t", cfg.Agent, cfg.AcknowledgeBypassPermissions)
+	}
+}
+
 // Loops that disagree about the repository leave the dispatcher unable to say
 // what it maintains. The error names BOTH loops: "the loops disagree" alone
 // leaves the operator to diff every file themselves.

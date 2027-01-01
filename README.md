@@ -1,8 +1,8 @@
 # agent-utils
 
 A Go CLI that reads GitHub issues by label and dispatches a coding agent on a schedule.
-The agent harness is selectable per loop: it runs `claude -p` by default, or `pi -p` when
-the loop sets `agent.harness: pi`, so a loop can drive a model that claude does not offer.
+Choose a harness per loop with `agent.harness`. The default is `claude` (`claude -p`).
+The other options are `pi` (`pi -p`) and [`codex`](examples/codex.yaml) (`codex exec --json`).
 
 It replaces the LLM orchestrator in an issue-driven planning loop and execution loop. Go owns
 the deterministic decisions — selecting issues by label, session and worktree bookkeeping,
@@ -15,14 +15,25 @@ The load-bearing property is session continuity: an issue keeps one agent sessio
 park and its answer, so a resumed run continues the conversation instead of re-deriving its
 plan.
 
-Continuity is per HARNESS. Each harness keeps its own session store, so an identifier minted
-by one means nothing to the other — and the two fail in opposite directions: `claude` exits
-non-zero (`No conversation found with session ID`), while `pi` creates a fresh session under
-that id and carries on, losing the conversation without saying so. So the loop records which
-harness created a session, and when an issue's `harness:` override changes it starts a NEW
-session rather than resuming into either failure. That costs the conversation, which is
-already unreachable, and says so in the dispatch reason. Changing only the `model:` override
-keeps resuming: that conversation is still there.
+Each session belongs to one harness. Changing the harness starts a fresh conversation.
+Changing just the model keeps the conversation. Codex assigns a separate thread ID.
+Use the agent-utils session ID for logging, stopping and resuming. Run
+`agent-utils sessions describe <session-id>` to see the Codex thread ID.
+
+### Running Codex
+
+Install the Codex CLI on the runner's PATH and sign in with `codex login` as the account
+that runs agent-utils. Keep that account's local thread history available across dispatches.
+See [the Codex execution loop](examples/codex.yaml) and [harness configuration](docs/configuration.md#agentharness--optional).
+
+The example uses `permission_mode: bypassPermissions` with `i_understand_bypass_permissions: true`.
+This passes `--dangerously-bypass-approvals-and-sandbox` on starts and resumes, including
+when a `harness:codex` label selects Codex. Issue text can then trigger commands with the
+runner account's permissions. Use an externally isolated runner. Other permission modes
+use the workspace-write sandbox, which can prevent pushes and GitHub edits.
+
+Codex spend is untracked. A displayed $0 for a Codex dispatch means the cost is unknown.
+Dollar budgets and session cost limits cannot enforce a ceiling on Codex runs.
 
 ## Install
 
@@ -198,7 +209,7 @@ Commands split by scope. **Top level spans the machine; `project` acts on one pr
 | `agent-utils project loop new` | Add another loop configuration to this project, via the same wizard |
 | `agent-utils project status` | Identity, file locations, and every loop's state |
 | `agent-utils project list` | This project's loop configurations |
-| `agent-utils project sessions list` | Every claude session with its issue, runs, cost and state |
+| `agent-utils project sessions list` | Every agent session with its issue, runs, cost and state |
 | `agent-utils project sessions describe <id>` | One session's runs, what each cost, and why any of them failed |
 | `agent-utils project logs` | Watch a dispatched agent, live or after the fact |
 | `agent-utils project loop tick --name <loop>` | One reconcile-and-dispatch pass, then exit. This is what cron (and the webhook daemon) runs. `--force` runs it past the breaker cooldown and every retry backoff |
@@ -220,7 +231,7 @@ outer one if you prefer it spelled out.
 
 ## Sessions
 
-A session is one claude conversation. It survives resumes, so an issue keeps a single session
+A session is one agent conversation. It survives resumes, so an issue keeps a single session
 across a park and its answer, and several dispatches share it. That makes a session the unit
 to follow when you want the whole story of an issue rather than one run.
 
@@ -641,7 +652,7 @@ loop's own machine — so a label applied from GitHub can halt an issue that onl
 can restart. See [Stopping a session](#stopping-a-session).
 
 A `harness:` label is never refused for a setting the chosen harness does not implement. The
-claude-only settings — `agent.permission_mode`, `agent.max_budget_usd`, `agent.background_tasks`
+settings — `agent.permission_mode`, `agent.max_budget_usd`, `agent.background_tasks`
 — are simply **ignored** when the effective harness is `pi`, which has no permission model, no
 cost-ceiling flag and no background-task switch; `pi -p` already runs tools with no gate. So a
 `harness:` label changes which binary runs — and therefore which model provider's credentials

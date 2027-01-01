@@ -321,6 +321,9 @@ func TestTickResumePreservesSession(t *testing.T) {
 	for _, d := range running {
 		_ = deps.Store.FinishDispatch(d.ID, store.DispatchResult{Status: store.StatusSucceeded})
 	}
+	if err := deps.Store.MarkSessionStarted(cfg.Name, cfg.Repo, 1, config.HarnessClaude); err != nil {
+		t.Fatal(err)
+	}
 	_ = deps.Store.MarkSucceeded(cfg.Name, cfg.Repo, 1)
 
 	sum, err := Tick(context.Background(), cfg, deps)

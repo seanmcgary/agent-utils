@@ -77,10 +77,10 @@ func DescribeSession(p *Project, sessionID string) (SessionDetail, error) {
 	sess.Project = p.Config.Name
 	out := SessionDetail{Session: sess}
 	for _, d := range runs {
-		r := SessionRun{Dispatch: d}
+		r := SessionRun{Dispatch: d, Harness: d.RunHarness()}
 		if cfg != nil {
 			s := runner.Effective(cfg, config.Overrides{
-				Model: d.Model, Harness: d.Harness,
+				Model: d.Model, Harness: d.RunHarness(),
 			})
 			r.Model, r.Harness = s.Model, s.Harness
 		}
@@ -147,6 +147,12 @@ func RenderSessionDetail(sd SessionDetail) string {
 		harness, model = runs[0].Harness, runs[0].Model
 	}
 	fmt.Fprintf(&b, "  harness  %s (%s)\n", orDash(harness), orDash(model))
+	for _, run := range runs {
+		if native := run.Dispatch.HarnessSessionID; native != "" && native != sd.Session.ID {
+			fmt.Fprintf(&b, "  thread   %s\n", native)
+			break
+		}
+	}
 	if sd.PR > 0 {
 		fmt.Fprintf(&b, "  pr       #%d\n", sd.PR)
 	}
